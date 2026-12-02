@@ -43,3 +43,17 @@ test('preserves HTML island typography across shadow-root font changes', () => {
   expect(element.style.fontSize).toBe('11px')
   expect(element.style.fontFamily).toBe('serif')
 })
+
+test('HTML island hosts inherit the scaled message size instead of the 14px :host baseline', async () => {
+  const { htmlIslandTextSizeCss } = await import('../src/font-override')
+  const selector = '[data-component="MessageContent"]'
+  const css = htmlIslandTextSizeCss(selector)
+  const dom = new JSDOM(`<div data-component="MessageContent"><div class="_longMessageBody_1sdhd_45"><div class="_htmlIsland_1sdhd_650"></div></div></div><div class="_htmlIsland_1sdhd_650" id="outside"></div>`)
+  const doc = dom.window.document
+  const ruleSelector = css.slice(0, css.indexOf('{')).trim()
+  const matched = [...doc.querySelectorAll(ruleSelector)]
+  // Lumiverse hashes its CSS-module class names; the rule must survive that.
+  expect(matched.length).toBe(1)
+  expect(matched[0].id).not.toBe('outside')
+  expect(css).toMatch(/font-size:\s*inherit\s*!important/)
+})

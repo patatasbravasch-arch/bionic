@@ -3903,6 +3903,9 @@ function saveReadingPreset(presets, name, settings, newId) {
 }
 
 // src/font-override.ts
+function htmlIslandTextSizeCss(messageSelector) {
+  return `${messageSelector} [class*="htmlIsland"] { font-size: inherit !important; }`;
+}
 var originalFonts = new WeakMap;
 function overrideFontFamily(element, font) {
   if (!originalFonts.has(element)) {
@@ -4480,6 +4483,8 @@ function setup(ctx) {
       font-size: calc(14px * var(--lumiverse-font-scale, 1) * var(--lumibionic-text-scale, 1)) !important;
       line-height: var(--lumibionic-line-height, 1.55) !important;
     }
+
+    ${htmlIslandTextSizeCss(MESSAGE_SELECTOR)}
 
     ${MESSAGE_SELECTOR}.lumibionic-justify {
       text-align: justify !important;

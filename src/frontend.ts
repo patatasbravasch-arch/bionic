@@ -1,7 +1,7 @@
 import { installLorebookOrganizer } from './lorebook-organizer-frontend'
 import { bedtimeNight, createBedtimeCompanion, createBedtimeGate, DEFAULT_BEDTIME, DEFAULT_WAKE_TIME, validClockTime } from './bedtime-reminder'
 import { normalizeReadingPresets, readingPresetValues, saveReadingPreset } from './reading-presets'
-import { overrideFontFamily, restoreFontFamily } from './font-override'
+import { htmlIslandTextSizeCss, overrideFontFamily, restoreFontFamily } from './font-override'
 import { removeWebFonts, syncWebFonts } from './web-fonts'
 
 const BIONIC_DRAWER_ICON_SVG = `
@@ -691,6 +691,8 @@ export function setup(ctx) {
       font-size: calc(14px * var(--lumiverse-font-scale, 1) * var(--lumibionic-text-scale, 1)) !important;
       line-height: var(--lumibionic-line-height, 1.55) !important;
     }
+
+    ${htmlIslandTextSizeCss(MESSAGE_SELECTOR)}
 
     ${MESSAGE_SELECTOR}.lumibionic-justify {
       text-align: justify !important;
