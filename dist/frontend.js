@@ -3925,6 +3925,67 @@ function restoreFontFamily(element) {
   originalFonts.delete(element);
 }
 
+// src/web-fonts.ts
+var CDN = "https://cdn.jsdelivr.net/npm/@fontsource";
+var WEIGHTS = [400, 700];
+var STYLES = ["normal", "italic"];
+var LATIN_RANGE = "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD";
+var LATIN_EXT_RANGE = "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF";
+var WEB_FONTS = [
+  {
+    family: "Atkinson Hyperlegible",
+    pkg: "atkinson-hyperlegible",
+    version: "5.3.0",
+    subsets: [["latin-ext", LATIN_EXT_RANGE], ["latin", LATIN_RANGE]]
+  },
+  {
+    family: "OpenDyslexic",
+    pkg: "opendyslexic",
+    version: "5.3.0",
+    subsets: [["latin", null]]
+  }
+];
+var WEB_FONT_STYLE_ID = "lumibionic-web-fonts";
+function fontFaceCss(font) {
+  const rules = [];
+  for (const [subset, range] of font.subsets) {
+    for (const weight of WEIGHTS) {
+      for (const style of STYLES) {
+        const file = `${CDN}/${font.pkg}@${font.version}/files/${font.pkg}-${subset}-${weight}-${style}.woff2`;
+        rules.push(`@font-face{font-family:'${font.family}';font-style:${style};font-weight:${weight};font-display:swap;src:url("${file}") format("woff2");${range ? `unicode-range:${range};` : ""}}`);
+      }
+    }
+  }
+  return rules.join(`
+`);
+}
+function stackFamilies(stack) {
+  return stack.split(",").map((part) => part.trim().replace(/^["']|["']$/g, "").trim().toLowerCase()).filter(Boolean);
+}
+function webFontCss(stack) {
+  const named = new Set(stackFamilies(stack || ""));
+  return WEB_FONTS.filter((font) => named.has(font.family.toLowerCase())).map(fontFaceCss).join(`
+`);
+}
+function syncWebFonts(doc, stack) {
+  const css = webFontCss(stack);
+  let style = doc.getElementById(WEB_FONT_STYLE_ID);
+  if (!css) {
+    style?.remove();
+    return;
+  }
+  if (!style) {
+    style = doc.createElement("style");
+    style.id = WEB_FONT_STYLE_ID;
+    (doc.head || doc.documentElement).appendChild(style);
+  }
+  if (style.textContent !== css)
+    style.textContent = css;
+}
+function removeWebFonts(doc) {
+  doc.getElementById(WEB_FONT_STYLE_ID)?.remove();
+}
+
 // src/frontend.ts
 var BIONIC_DRAWER_ICON_SVG = `
 <svg
@@ -5684,6 +5745,7 @@ function setup(ctx) {
   function applyCssSettings() {
     const root = document.documentElement;
     const fontFamily = currentFont();
+    syncWebFonts(document, fontFamily);
     clearLumiRealmFontLock();
     root.style.setProperty("--lumibionic-weight", String(settings.weight));
     root.style.setProperty("--lumibionic-font-family", fontFamily);
@@ -8124,6 +8186,7 @@ The current scan found no character card referencing it. This cannot be undone.`
     }
     tab.destroy();
     removeStyle();
+    removeWebFonts(document);
     lorebookOrganizerCleanup?.();
     ctx.dom.cleanup();
   };

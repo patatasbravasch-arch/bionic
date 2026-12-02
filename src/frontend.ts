@@ -2,6 +2,7 @@ import { installLorebookOrganizer } from './lorebook-organizer-frontend'
 import { bedtimeNight, createBedtimeCompanion, createBedtimeGate, DEFAULT_BEDTIME, DEFAULT_WAKE_TIME, validClockTime } from './bedtime-reminder'
 import { normalizeReadingPresets, readingPresetValues, saveReadingPreset } from './reading-presets'
 import { overrideFontFamily, restoreFontFamily } from './font-override'
+import { removeWebFonts, syncWebFonts } from './web-fonts'
 
 const BIONIC_DRAWER_ICON_SVG = `
 <svg
@@ -2555,6 +2556,10 @@ export function setup(ctx) {
   function applyCssSettings() {
     const root = document.documentElement
     const fontFamily = currentFont()
+
+    // Named fonts like Atkinson Hyperlegible are not installed on most
+    // devices; declare their web faces so the stack does not fall back.
+    syncWebFonts(document, fontFamily)
 
     clearLumiRealmFontLock()
 
@@ -6195,6 +6200,7 @@ export function setup(ctx) {
 
     tab.destroy()
     removeStyle()
+    removeWebFonts(document)
     lorebookOrganizerCleanup?.()
     ctx.dom.cleanup()
   }
