@@ -200,6 +200,7 @@ export function setup(ctx) {
     jumpPlacement: { ...DEFAULT_JUMP_PLACEMENT },
     jumpFloatGrouped: false,
     jumpFloatOffset: { x: 0, y: 0 },
+    nativeArrowOffset: { x: 0, y: 0 },
   }
 
   const FONT_OPTIONS = [
@@ -518,6 +519,11 @@ export function setup(ctx) {
           x: clamp(saved.jumpFloatOffset?.x, -4000, 4000, 0),
           y: clamp(saved.jumpFloatOffset?.y, -4000, 4000, 0),
         },
+
+        nativeArrowOffset: {
+          x: clamp(saved.nativeArrowOffset?.x, -4000, 4000, 0),
+          y: clamp(saved.nativeArrowOffset?.y, -4000, 4000, 0),
+        },
       }
     } catch {
       return { ...DEFAULTS }
@@ -821,7 +827,8 @@ export function setup(ctx) {
     [data-lumibionic-jump-float] {
       position: absolute;
       right: calc(12px + var(--lumibionic-float-x, 0px));
-      bottom: calc(var(--lcs-input-safe-zone, 100px) + 8px + var(--lumibionic-float-y, 0px));
+      /* Default spot is just above Lumiverse's own arrow, never on it. */
+      bottom: calc(var(--lcs-input-safe-zone, 100px) + 56px + var(--lumibionic-float-y, 0px));
       z-index: 32;
       display: flex;
       flex-direction: column;
@@ -833,10 +840,6 @@ export function setup(ctx) {
       touch-action: none;
     }
 
-    [data-lumibionic-jump-float][data-dragging="true"] .lumibionic-jump-float-btn {
-      cursor: grabbing;
-      opacity: 1;
-    }
 
     /* Grouped: only the folder button shows until it is opened. */
     [data-lumibionic-jump-float][data-grouped="true"]:not([data-open="true"])
@@ -873,6 +876,19 @@ export function setup(ctx) {
     [data-lumibionic-jump-float] .lumibionic-jump-float-btn svg {
       width: 16px;
       height: 16px;
+    }
+
+    /* Lumiverse's own round arrow, moved by dragging. */
+    [data-component="ScrollToBottom"] {
+      translate:
+        calc(-1 * var(--lumibionic-arrow-x, 0px))
+        calc(-1 * var(--lumibionic-arrow-y, 0px));
+      touch-action: none;
+    }
+
+    html[data-lumibionic-dragging] [data-component="ScrollToBottom"],
+    html[data-lumibionic-dragging] .lumibionic-jump-float-btn {
+      cursor: grabbing;
     }
 
     /* Lumiverse's floating scroll-to-bottom arrow above the composer. */
@@ -2409,77 +2425,132 @@ export function setup(ctx) {
   }
 
   /*
-    Drag anywhere on the floating column to move it. A press that moves
-    less than a few pixels stays a normal click. The position is saved
-    as an offset from the default corner.
+    Drag to move: the floating jump column and Lumiverse's own round
+    arrow. Listeners sit on the document, so they keep working when
+    Lumiverse removes and re-adds its arrow while you scroll. A press
+    that moves less than a few pixels stays a normal click, and a drag
+    never also presses the button under it. Offsets are saved as
+    distances left of and above the element's default corner.
   */
-  function installJumpFloatDrag(container) {
-    if (container.__lumibionicDrag) return
-    container.__lumibionicDrag = true
+  const DRAGGABLES = [
+    {
+      selector: '[data-lumibionic-jump-float] .lumibionic-jump-float-btn',
+      key: 'jumpFloatOffset',
+      apply: () => {
+        const container =
+          document.querySelector('[data-lumibionic-jump-float]')
+        if (container) applyJumpFloatOffset(container)
+      },
+    },
+    {
+      selector: '[data-component="ScrollToBottom"]',
+      key: 'nativeArrowOffset',
+      apply: () => applyNativeArrowOffset(),
+    },
+  ]
 
-    let start = null
-    let suppressClick = false
+  function applyNativeArrowOffset() {
+    const root = document.documentElement
+    const x = `${Math.round(settings.nativeArrowOffset?.x || 0)}px`
+    const y = `${Math.round(settings.nativeArrowOffset?.y || 0)}px`
+    if (root.style.getPropertyValue('--lumibionic-arrow-x') !== x) {
+      root.style.setProperty('--lumibionic-arrow-x', x)
+    }
+    if (root.style.getPropertyValue('--lumibionic-arrow-y') !== y) {
+      root.style.setProperty('--lumibionic-arrow-y', y)
+    }
+  }
 
-    container.addEventListener('pointerdown', event => {
-      if (event.button !== 0) return
-      start = {
-        id: event.pointerId,
-        x: event.clientX,
-        y: event.clientY,
-        offset: { ...settings.jumpFloatOffset },
-        moved: false,
+  let dragInstalled = false
+  let dragState = null
+  let suppressDragClick = null
+
+  function installDragToMove() {
+    if (dragInstalled) return
+    dragInstalled = true
+
+    const onDown = event => {
+      if (event.button !== 0 || !(event.target instanceof Element)) return
+      for (const item of DRAGGABLES) {
+        const element = event.target.closest(item.selector)
+        if (!element) continue
+        dragState = {
+          item,
+          element,
+          id: event.pointerId,
+          x: event.clientX,
+          y: event.clientY,
+          offset: { x: 0, y: 0, ...settings[item.key] },
+          moved: false,
+        }
+        return
       }
-    })
+    }
 
-    container.addEventListener('pointermove', event => {
-      if (!start || event.pointerId !== start.id) return
-      const dx = event.clientX - start.x
-      const dy = event.clientY - start.y
+    const onMove = event => {
+      if (!dragState || event.pointerId !== dragState.id) return
+      const dx = event.clientX - dragState.x
+      const dy = event.clientY - dragState.y
 
-      if (!start.moved) {
+      if (!dragState.moved) {
         if (Math.hypot(dx, dy) < 6) return
-        start.moved = true
-        container.setAttribute('data-dragging', 'true')
-        try { container.setPointerCapture(event.pointerId) } catch {}
+        dragState.moved = true
+        document.documentElement.setAttribute('data-lumibionic-dragging', 'true')
+        try { dragState.element.setPointerCapture(event.pointerId) } catch {}
       }
 
-      const host = container.parentElement
-      const maxX = Math.max(0, (host?.clientWidth || 0) - container.offsetWidth - 24)
-      const maxY = Math.max(0, (host?.clientHeight || 0) - container.offsetHeight - 160)
+      const maxX = Math.max(0, window.innerWidth - 80)
+      const maxY = Math.max(0, window.innerHeight - 200)
 
       settings = {
         ...settings,
-        jumpFloatOffset: {
-          // Moving right shrinks the distance from the right edge.
-          x: Math.min(maxX, Math.max(-8, start.offset.x - dx)),
-          y: Math.min(maxY, Math.max(-8, start.offset.y - dy)),
+        [dragState.item.key]: {
+          x: Math.min(maxX, Math.max(-8, dragState.offset.x - dx)),
+          y: Math.min(maxY, Math.max(-8, dragState.offset.y - dy)),
         },
       }
-      applyJumpFloatOffset(container)
+      dragState.item.apply()
       event.preventDefault()
-    })
-
-    const finish = event => {
-      if (!start || event.pointerId !== start.id) return
-      if (start.moved) {
-        suppressClick = true
-        container.removeAttribute('data-dragging')
-        saveSettings()
-      }
-      start = null
     }
 
-    container.addEventListener('pointerup', finish)
-    container.addEventListener('pointercancel', finish)
+    const onUp = event => {
+      if (!dragState || event.pointerId !== dragState.id) return
+      if (dragState.moved) {
+        suppressDragClick = dragState.element
+        document.documentElement.removeAttribute('data-lumibionic-dragging')
+        saveSettings()
+        // Some browsers send no click after a captured drag.
+        setTimeout(() => { suppressDragClick = null }, 400)
+      }
+      dragState = null
+    }
 
-    // A drag must not also press the button under the pointer.
-    container.addEventListener('click', event => {
-      if (!suppressClick) return
-      suppressClick = false
-      event.preventDefault()
-      event.stopPropagation()
+    document.addEventListener('pointerdown', onDown, true)
+    document.addEventListener('pointermove', onMove, true)
+    document.addEventListener('pointerup', onUp, true)
+    document.addEventListener('pointercancel', onUp, true)
+
+    document.addEventListener('click', event => {
+      if (
+        suppressDragClick &&
+        event.target instanceof Element &&
+        suppressDragClick.contains(event.target)
+      ) {
+        suppressDragClick = null
+        event.preventDefault()
+        event.stopPropagation()
+      }
     }, true)
+
+    dragCleanup = () => {
+      document.removeEventListener('pointerdown', onDown, true)
+      document.removeEventListener('pointermove', onMove, true)
+      document.removeEventListener('pointerup', onUp, true)
+      document.removeEventListener('pointercancel', onUp, true)
+    }
   }
+
+  let dragCleanup = null
 
   function syncJumpFolder(container) {
     const grouped = Boolean(settings.jumpFloatGrouped)
@@ -2539,6 +2610,9 @@ export function setup(ctx) {
   }
 
   function placeJumpButtons() {
+    installDragToMove()
+    applyNativeArrowOffset()
+
     const toolbar = getNativeComposerActionBar()
     const sendSlot = getComposerSendSlot()
     const anyFloating =
@@ -2548,7 +2622,6 @@ export function setup(ctx) {
 
     if (floatContainer) {
       applyJumpFloatOffset(floatContainer)
-      installJumpFloatDrag(floatContainer)
       floatFolder = syncJumpFolder(floatContainer)
     }
 
@@ -3971,11 +4044,12 @@ export function setup(ctx) {
         </label>
 
         <div class="lumibionic-toolbar-actions lumibionic-single-action">
-          <button type="button" id="lb-float-reset">Move floating buttons back to the corner</button>
+          <button type="button" id="lb-float-reset">Move floating buttons back to their corner</button>
         </div>
 
         <div class="lumibionic-muted">
-          Drag the floating buttons to move them. Their spot is saved.
+          Drag any floating button to move it, including Lumiverse's own
+          round ↓ arrow (it only appears once you scroll up). Spots are saved.
         </div>
 
         <div class="lumibionic-toolbar-actions">
@@ -4174,7 +4248,11 @@ export function setup(ctx) {
   })
 
   floatReset?.addEventListener('click', () => {
-    settings = { ...settings, jumpFloatOffset: { x: 0, y: 0 } }
+    settings = {
+      ...settings,
+      jumpFloatOffset: { x: 0, y: 0 },
+      nativeArrowOffset: { x: 0, y: 0 },
+    }
     saveSettings()
     applyToolbarVisibility()
   })
@@ -5483,6 +5561,7 @@ export function setup(ctx) {
         jumpPlacement: { ...settings.jumpPlacement },
         jumpFloatGrouped: settings.jumpFloatGrouped,
         jumpFloatOffset: { ...settings.jumpFloatOffset },
+        nativeArrowOffset: { ...settings.nativeArrowOffset },
       }
 
       presetName.value = ''
@@ -6849,9 +6928,13 @@ export function setup(ctx) {
       '--lumibionic-preview-letter-spacing',
       '--lumibionic-preview-word-spacing',
       '--lumibionic-preview-hyphens',
+      '--lumibionic-arrow-x',
+      '--lumibionic-arrow-y',
     ]) {
       root.style.removeProperty(property)
     }
+
+    dragCleanup?.()
 
     tab.destroy()
     removeStyle()
