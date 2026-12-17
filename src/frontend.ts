@@ -95,6 +95,10 @@ export function setup(ctx) {
   const TOOLBAR_BUTTONS = [
     { key: 'backHome', label: 'Home', title: 'Back to home', className: 'lb-hide-toolbar-back-home' },
     { key: 'latestMessageTop', label: 'Latest message', title: 'Top of latest message', className: 'lb-hide-toolbar-latest-message-top' },
+    { key: 'scrollBottom', label: 'Scroll to bottom', title: 'Scroll to bottom', className: 'lb-hide-toolbar-scroll-bottom' },
+    // Lumiverse's floating round arrow above the composer. It is matched
+    // only by its data-component, so the alias below never matches a label.
+    { key: 'floatingScrollArrow', label: 'Floating ↓ arrow', title: 'Floating scroll arrow', titles: ['\u0000lumibionic-floating-scroll-arrow'], className: 'lb-hide-floating-scroll-arrow' },
     { key: 'autoRegenerate', label: 'Auto regenerate', title: 'Auto regenerate', className: 'lb-hide-toolbar-auto-regenerate' },
     { key: 'regenerate', label: 'Regenerate', title: 'Regenerate', className: 'lb-hide-toolbar-regenerate' },
     { key: 'continue', label: 'Continue', title: 'Continue', className: 'lb-hide-toolbar-continue' },
@@ -777,6 +781,12 @@ export function setup(ctx) {
 
     [data-lumibionic-fix] {
       font-weight: var(--lumibionic-weight, 600) !important;
+    }
+
+    /* Lumiverse's floating scroll-to-bottom arrow above the composer. */
+    html.lb-hide-floating-scroll-arrow
+    [data-component="ScrollToBottom"] {
+      display: none !important;
     }
 
     /* Chat toolbar visibility — exact title matches requested by the user. */
@@ -2051,6 +2061,9 @@ export function setup(ctx) {
           candidate !== button &&
           !candidate.hasAttribute(
             SCROLL_LATEST_BUTTON_ATTR
+          ) &&
+          !candidate.hasAttribute(
+            SCROLL_BOTTOM_BUTTON_ATTR
           )
       )
 
@@ -2065,6 +2078,141 @@ export function setup(ctx) {
     return button
   }
 
+
+  const SCROLL_BOTTOM_BUTTON_ATTR =
+    'data-lumibionic-scroll-bottom'
+
+  const SCROLL_BOTTOM_WRAPPER_ATTR =
+    'data-lumibionic-scroll-bottom-wrapper'
+
+  // Lumiverse's own scroll-to-bottom event (frontend/src/lib/chatScroll.ts).
+  // MessageList listens for it and runs the same smooth scroll as the
+  // floating arrow.
+  const LUMIVERSE_SCROLL_BOTTOM_EVENT =
+    'lumiverse:chat-scroll-bottom'
+
+  function scrollChatToBottom() {
+    const list =
+      document.querySelector(
+        '[data-chat-scroll="true"]'
+      )
+
+    if (!list) return false
+
+    window.dispatchEvent(
+      new Event(LUMIVERSE_SCROLL_BOTTOM_EVENT)
+    )
+    return true
+  }
+
+  function ensureScrollBottomToolbarButton() {
+    const target =
+      getNativeComposerActionBar()
+
+    if (!target) return null
+
+    const {
+      actionBar,
+      chatActionsMount,
+    } = target
+
+    let wrapper =
+      actionBar.querySelector(
+        `[${SCROLL_BOTTOM_WRAPPER_ATTR}]`
+      )
+
+    let button =
+      wrapper?.querySelector?.(
+        `[${SCROLL_BOTTOM_BUTTON_ATTR}]`
+      ) || null
+
+    if (!wrapper) {
+      wrapper =
+        document.createElement('span')
+
+      wrapper.setAttribute(
+        SCROLL_BOTTOM_WRAPPER_ATTR,
+        'true'
+      )
+      wrapper.style.display = 'contents'
+
+      // Sit right after "Top of latest message" so the two jumps pair up.
+      const latestWrapper =
+        actionBar.querySelector(
+          `[${SCROLL_LATEST_WRAPPER_ATTR}]`
+        )
+
+      actionBar.insertBefore(
+        wrapper,
+        latestWrapper
+          ? latestWrapper.nextSibling
+          : chatActionsMount
+      )
+    }
+
+    if (!button) {
+      button =
+        document.createElement('button')
+
+      button.type = 'button'
+      button.setAttribute(
+        SCROLL_BOTTOM_BUTTON_ATTR,
+        'true'
+      )
+      button.setAttribute('title', 'Scroll to bottom')
+      button.setAttribute('aria-label', 'Scroll to bottom')
+
+      button.innerHTML = `
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          width="18"
+          height="18"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+          focusable="false"
+        >
+          <path d="M12 3v14"></path>
+          <path d="m6 11 6 6 6-6"></path>
+          <path d="M5 21h14"></path>
+        </svg>
+      `
+
+      button.addEventListener(
+        'click',
+        () => {
+          scrollChatToBottom()
+        }
+      )
+
+      wrapper.appendChild(button)
+    }
+
+    const nativeButton =
+      Array.from(
+        actionBar.querySelectorAll('button')
+      ).find(
+        candidate =>
+          candidate !== button &&
+          !candidate.hasAttribute(SCROLL_LATEST_BUTTON_ATTR) &&
+          !candidate.hasAttribute(SCROLL_BOTTOM_BUTTON_ATTR) &&
+          !candidate.hasAttribute(AUTO_REGENERATE_BUTTON_ATTR)
+      )
+
+    if (
+      nativeButton &&
+      nativeButton.className
+    ) {
+      button.className =
+        nativeButton.className
+    }
+
+    return button
+  }
 
   const AUTO_REGENERATE_BUTTON_ATTR =
     'data-lumibionic-auto-regenerate'
@@ -2253,6 +2401,9 @@ export function setup(ctx) {
           ) &&
           !candidate.hasAttribute(
             AUTO_REGENERATE_BUTTON_ATTR
+          ) &&
+          !candidate.hasAttribute(
+            SCROLL_BOTTOM_BUTTON_ATTR
           )
       )
 
@@ -2319,7 +2470,9 @@ export function setup(ctx) {
     }
     const composerAction = button.closest('[data-composer-action]')
     const actionKey = actionKeys[composerAction?.getAttribute('data-composer-action')]
+      || (button.matches('[data-component="ScrollToBottom"]') ? 'floatingScrollArrow' : null)
       || (button.hasAttribute(SCROLL_LATEST_BUTTON_ATTR) ? 'latestMessageTop' : null)
+      || (button.hasAttribute(SCROLL_BOTTOM_BUTTON_ATTR) ? 'scrollBottom' : null)
       || (button.hasAttribute(AUTO_REGENERATE_BUTTON_ATTR) ? 'autoRegenerate' : null)
       || (button.getAttribute('data-composer-pinned') === 'customize' ? 'customizeToolbar' : null)
 
@@ -2412,6 +2565,7 @@ export function setup(ctx) {
 
   function applyToolbarVisibility() {
     ensureScrollLatestToolbarButton()
+    ensureScrollBottomToolbarButton()
     ensureAutoRegenerateToolbarButton()
 
     let matched = 0
@@ -6154,6 +6308,13 @@ export function setup(ctx) {
         `[${SCROLL_LATEST_BUTTON_ATTR}]`
       )
       .forEach(button => button.remove())
+
+    document
+      .querySelectorAll(
+        `[${SCROLL_BOTTOM_WRAPPER_ATTR}], ` +
+        `[${SCROLL_BOTTOM_BUTTON_ATTR}]`
+      )
+      .forEach(element => element.remove())
 
     document
       .querySelectorAll(
