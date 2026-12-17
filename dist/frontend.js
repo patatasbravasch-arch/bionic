@@ -4112,6 +4112,17 @@ function setup(ctx) {
     }
   ];
   const DEFAULT_TOOLBAR_HIDDEN = Object.fromEntries(TOOLBAR_BUTTONS.map((item) => [item.key, false]));
+  const JUMP_BUTTON_KEYS = ["latestMessageTop", "scrollBottom"];
+  const JUMP_PLACEMENT_OPTIONS = [
+    ["toolbar", "In the toolbar"],
+    ["toolbarStart", "Start of the toolbar"],
+    ["send", "Beside the Send button"],
+    ["floating", "Floating, above the chat bar"]
+  ];
+  const DEFAULT_JUMP_PLACEMENT = {
+    latestMessageTop: "toolbar",
+    scrollBottom: "toolbar"
+  };
   const DEFAULTS = {
     preset: "custom",
     savedPresets: [],
@@ -4151,7 +4162,8 @@ function setup(ctx) {
     bedtimeDismissedNight: null,
     settingsPersistenceMode: "account",
     toolbarSpacing: 4,
-    toolbarHidden: { ...DEFAULT_TOOLBAR_HIDDEN }
+    toolbarHidden: { ...DEFAULT_TOOLBAR_HIDDEN },
+    jumpPlacement: { ...DEFAULT_JUMP_PLACEMENT }
   };
   const FONT_OPTIONS = [
     ["inherit", "Lumiverse default"],
@@ -4300,6 +4312,10 @@ function setup(ctx) {
         toolbarHidden: Object.fromEntries(TOOLBAR_BUTTONS.map((item) => [
           item.key,
           typeof saved.toolbarHidden?.[item.key] === "boolean" ? saved.toolbarHidden[item.key] : DEFAULT_TOOLBAR_HIDDEN[item.key]
+        ])),
+        jumpPlacement: Object.fromEntries(JUMP_BUTTON_KEYS.map((key) => [
+          key,
+          JUMP_PLACEMENT_OPTIONS.some(([value]) => value === saved.jumpPlacement?.[key]) ? saved.jumpPlacement[key] : DEFAULT_JUMP_PLACEMENT[key]
         ]))
       };
     } catch {
@@ -4571,6 +4587,44 @@ function setup(ctx) {
 
     [data-lumibionic-fix] {
       font-weight: var(--lumibionic-weight, 600) !important;
+    }
+
+    /* Jump buttons the user set to "Floating, above the chat bar". */
+    [data-lumibionic-jump-float] {
+      position: absolute;
+      right: 12px;
+      bottom: calc(var(--lcs-input-safe-zone, 100px) + 8px);
+      z-index: 32;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      pointer-events: none;
+    }
+
+    [data-lumibionic-jump-float] .lumibionic-jump-float-btn {
+      pointer-events: auto;
+      width: 32px;
+      height: 32px;
+      padding: 0;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--lumiverse-primary-deep, rgb(12 12 14));
+      border: 1px solid color-mix(in srgb, var(--lumiverse-primary-deep-contrast, #fff) 16%, transparent);
+      color: var(--lumiverse-primary-deep-contrast, #fff);
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+      cursor: pointer;
+      opacity: 0.85;
+    }
+
+    [data-lumibionic-jump-float] .lumibionic-jump-float-btn:hover {
+      opacity: 1;
+    }
+
+    [data-lumibionic-jump-float] .lumibionic-jump-float-btn svg {
+      width: 16px;
+      height: 16px;
     }
 
     /* Lumiverse's floating scroll-to-bottom arrow above the composer. */
@@ -5487,7 +5541,7 @@ function setup(ctx) {
       actionBar,
       chatActionsMount
     } = target;
-    let wrapper = actionBar.querySelector(`[${SCROLL_LATEST_WRAPPER_ATTR}]`);
+    let wrapper = document.querySelector(`[${SCROLL_LATEST_WRAPPER_ATTR}]`);
     let button = wrapper?.querySelector?.(`[${SCROLL_LATEST_BUTTON_ATTR}]`) || null;
     if (!wrapper) {
       wrapper = document.createElement("span");
@@ -5531,10 +5585,7 @@ function setup(ctx) {
       });
       wrapper.appendChild(button);
     }
-    const nativeButton = Array.from(actionBar.querySelectorAll("button")).find((candidate) => candidate !== button && !candidate.hasAttribute(SCROLL_LATEST_BUTTON_ATTR) && !candidate.hasAttribute(SCROLL_BOTTOM_BUTTON_ATTR));
-    if (nativeButton && nativeButton.className) {
-      button.className = nativeButton.className;
-    }
+    syncJumpButtonClass(button, "latestMessageTop", actionBar);
     return button;
   }
   const SCROLL_BOTTOM_BUTTON_ATTR = "data-lumibionic-scroll-bottom";
@@ -5555,7 +5606,7 @@ function setup(ctx) {
       actionBar,
       chatActionsMount
     } = target;
-    let wrapper = actionBar.querySelector(`[${SCROLL_BOTTOM_WRAPPER_ATTR}]`);
+    let wrapper = document.querySelector(`[${SCROLL_BOTTOM_WRAPPER_ATTR}]`);
     let button = wrapper?.querySelector?.(`[${SCROLL_BOTTOM_BUTTON_ATTR}]`) || null;
     if (!wrapper) {
       wrapper = document.createElement("span");
@@ -5594,11 +5645,118 @@ function setup(ctx) {
       });
       wrapper.appendChild(button);
     }
-    const nativeButton = Array.from(actionBar.querySelectorAll("button")).find((candidate) => candidate !== button && !candidate.hasAttribute(SCROLL_LATEST_BUTTON_ATTR) && !candidate.hasAttribute(SCROLL_BOTTOM_BUTTON_ATTR) && !candidate.hasAttribute(AUTO_REGENERATE_BUTTON_ATTR));
-    if (nativeButton && nativeButton.className) {
-      button.className = nativeButton.className;
-    }
+    syncJumpButtonClass(button, "scrollBottom", actionBar);
     return button;
+  }
+  function jumpPlacementFor(key) {
+    const value = settings.jumpPlacement?.[key];
+    return JUMP_PLACEMENT_OPTIONS.some(([option]) => option === value) ? value : DEFAULT_JUMP_PLACEMENT[key];
+  }
+  function isInjectedButton(candidate) {
+    return candidate.hasAttribute(SCROLL_LATEST_BUTTON_ATTR) || candidate.hasAttribute(SCROLL_BOTTOM_BUTTON_ATTR) || candidate.hasAttribute(AUTO_REGENERATE_BUTTON_ATTR);
+  }
+  function getComposerSendSlot() {
+    const toolsRight = document.querySelector('[data-component="InputArea"] ' + '[data-spindle-mount="chat_input_tools_right"]');
+    const row = toolsRight?.parentElement;
+    if (!row)
+      return null;
+    let sendShell = toolsRight.previousElementSibling;
+    while (sendShell && (sendShell.hasAttribute(SCROLL_LATEST_WRAPPER_ATTR) || sendShell.hasAttribute(SCROLL_BOTTOM_WRAPPER_ATTR))) {
+      sendShell = sendShell.previousElementSibling;
+    }
+    if (!sendShell)
+      return null;
+    const attachButton = row.querySelector('[data-spindle-mount="chat_input_tools_left"] + button');
+    return { row, sendShell, attachButton };
+  }
+  function syncJumpButtonClass(button, key, actionBar) {
+    if (jumpPlacementFor(key) === "floating") {
+      if (button.className !== "lumibionic-jump-float-btn") {
+        button.className = "lumibionic-jump-float-btn";
+      }
+      return;
+    }
+    let source = null;
+    if (jumpPlacementFor(key) === "send") {
+      source = getComposerSendSlot()?.attachButton || null;
+    }
+    if (!source && actionBar) {
+      source = Array.from(actionBar.querySelectorAll("button")).find((candidate) => candidate !== button && !isInjectedButton(candidate)) || null;
+    }
+    if (source?.className && button.className !== source.className) {
+      button.className = source.className;
+    }
+  }
+  const JUMP_FLOAT_ATTR = "data-lumibionic-jump-float";
+  function getJumpFloatContainer(create) {
+    const inputArea = document.querySelector('[data-component="InputArea"]');
+    const host = inputArea?.parentElement;
+    if (!host)
+      return null;
+    let container = host.querySelector(`:scope > [${JUMP_FLOAT_ATTR}]`);
+    if (!container && create) {
+      container = document.createElement("div");
+      container.setAttribute(JUMP_FLOAT_ATTR, "true");
+      host.insertBefore(container, inputArea);
+    }
+    return container;
+  }
+  function placeJumpButtons() {
+    const toolbar = getNativeComposerActionBar();
+    const sendSlot = getComposerSendSlot();
+    const anyFloating = JUMP_BUTTON_KEYS.some((key) => jumpPlacementFor(key) === "floating");
+    const floatContainer = getJumpFloatContainer(anyFloating);
+    const wrappers = {
+      latestMessageTop: document.querySelector(`[${SCROLL_LATEST_WRAPPER_ATTR}]`),
+      scrollBottom: document.querySelector(`[${SCROLL_BOTTOM_WRAPPER_ATTR}]`)
+    };
+    for (const [placement] of JUMP_PLACEMENT_OPTIONS) {
+      const group = JUMP_BUTTON_KEYS.filter((key) => jumpPlacementFor(key) === placement).map((key) => wrappers[key]).filter(Boolean);
+      if (!group.length)
+        continue;
+      let parent = null;
+      let anchor = null;
+      if (placement === "floating") {
+        if (!floatContainer)
+          continue;
+        parent = floatContainer;
+        anchor = null;
+      } else if (placement === "send") {
+        if (!sendSlot)
+          continue;
+        parent = sendSlot.row;
+        anchor = sendSlot.sendShell;
+      } else {
+        if (!toolbar)
+          continue;
+        parent = toolbar.actionBar;
+        if (placement === "toolbarStart") {
+          anchor = parent.firstChild;
+          while (anchor && group.includes(anchor)) {
+            anchor = anchor.nextSibling;
+          }
+        } else {
+          const autoRegenerateWrapper = parent.querySelector(`:scope > [${AUTO_REGENERATE_WRAPPER_ATTR}]`);
+          anchor = autoRegenerateWrapper || toolbar.chatActionsMount;
+        }
+      }
+      for (let index = group.length - 1;index >= 0; index -= 1) {
+        const wrapper = group[index];
+        if (wrapper.parentNode !== parent || wrapper.nextSibling !== anchor) {
+          parent.insertBefore(wrapper, anchor);
+        }
+        anchor = wrapper;
+      }
+    }
+    for (const key of JUMP_BUTTON_KEYS) {
+      const button = wrappers[key]?.querySelector("button");
+      if (button) {
+        syncJumpButtonClass(button, key, toolbar?.actionBar);
+      }
+    }
+    if (floatContainer && !anyFloating && !floatContainer.firstChild) {
+      floatContainer.remove();
+    }
   }
   const AUTO_REGENERATE_BUTTON_ATTR = "data-lumibionic-auto-regenerate";
   const AUTO_REGENERATE_WRAPPER_ATTR = "data-lumibionic-auto-regenerate-wrapper";
@@ -5749,7 +5907,7 @@ function setup(ctx) {
     const buttons = new Set;
     const nativeBar = getNativeComposerActionBar()?.actionBar;
     nativeBar?.querySelectorAll("button").forEach((button) => buttons.add(button));
-    document.querySelectorAll((nativeBar ? "" : '[data-component="InputArea"] button, ') + '[data-spindle-mount="chat_toolbar"] button, ' + '[data-component="InputArea"] button:has(svg[class*="paperclip"]), ' + '[data-component="InputArea"] [data-spindle-mount="chat_input_tools_left"] + button, ' + '[data-component="QuickToolbar"] button[title="Customize toolbar"], ' + '[data-component="QuickToolbar"] button[aria-label="Customize toolbar"]').forEach((button) => buttons.add(button));
+    document.querySelectorAll((nativeBar ? "" : '[data-component="InputArea"] button, ') + '[data-spindle-mount="chat_toolbar"] button, ' + '[data-component="InputArea"] button:has(svg[class*="paperclip"]), ' + '[data-component="InputArea"] [data-spindle-mount="chat_input_tools_left"] + button, ' + `[${SCROLL_LATEST_BUTTON_ATTR}], [${SCROLL_BOTTOM_BUTTON_ATTR}], ` + '[data-component="QuickToolbar"] button[title="Customize toolbar"], ' + '[data-component="QuickToolbar"] button[aria-label="Customize toolbar"]').forEach((button) => buttons.add(button));
     return Array.from(buttons);
   }
   function findNativeRegenerateButton() {
@@ -5767,6 +5925,7 @@ function setup(ctx) {
     ensureScrollLatestToolbarButton();
     ensureScrollBottomToolbarButton();
     ensureAutoRegenerateToolbarButton();
+    placeJumpButtons();
     let matched = 0;
     let hidden = 0;
     const spacing = clamp(settings.toolbarSpacing, 0, 16, DEFAULTS.toolbarSpacing);
@@ -6537,6 +6696,19 @@ function setup(ctx) {
 
 <div class="lumibionic-toolbar-grid" id="lb-toolbar-grid"></div>
 
+        <div class="lumibionic-control">
+          <label for="lb-place-latest">Top of latest message: position</label>
+          <select id="lb-place-latest"></select>
+        </div>
+
+        <div class="lumibionic-control">
+          <label for="lb-place-bottom">Scroll to bottom: position</label>
+          <select id="lb-place-bottom"></select>
+          <div class="lumibionic-muted">
+            Choose where each jump button sits. Hide one with its tile above.
+          </div>
+        </div>
+
         <div class="lumibionic-toolbar-actions">
           <button type="button" id="lb-toolbar-hide-all">Hide all</button>
           <button type="button" id="lb-toolbar-show-all">Show all</button>
@@ -6691,6 +6863,32 @@ function setup(ctx) {
     option.value = value;
     option.textContent = label;
     readingWidth.appendChild(option);
+  }
+  const jumpPlacementSelects = {
+    latestMessageTop: $("#lb-place-latest"),
+    scrollBottom: $("#lb-place-bottom")
+  };
+  for (const [key, select] of Object.entries(jumpPlacementSelects)) {
+    if (!select)
+      continue;
+    for (const [value, label] of JUMP_PLACEMENT_OPTIONS) {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = label;
+      select.appendChild(option);
+    }
+    select.addEventListener("change", () => {
+      settings = {
+        ...settings,
+        jumpPlacement: {
+          ...settings.jumpPlacement,
+          [key]: select.value
+        }
+      };
+      saveSettings();
+      syncControls();
+      applyToolbarVisibility();
+    });
   }
   function loadUiState() {
     try {
@@ -6968,6 +7166,10 @@ function setup(ctx) {
     justify.checked = settings.justifyMessages;
     hyphens.checked = settings.hyphenateMessages;
     readingWidth.value = settings.readingWidth;
+    for (const [key, select] of Object.entries(jumpPlacementSelects)) {
+      if (select)
+        select.value = jumpPlacementFor(key);
+    }
     paragraphSpacing.value = String(settings.paragraphSpacing);
     paragraphSpacingValue.textContent = formatEm(settings.paragraphSpacing, 1);
     letterSpacing.value = String(settings.letterSpacing);
@@ -7456,7 +7658,8 @@ function setup(ctx) {
     settings = {
       ...DEFAULTS,
       savedPresets: settings.savedPresets,
-      toolbarHidden: { ...DEFAULT_TOOLBAR_HIDDEN }
+      toolbarHidden: { ...DEFAULT_TOOLBAR_HIDDEN },
+      jumpPlacement: { ...settings.jumpPlacement }
     };
     presetName.value = "";
     presetStatus.textContent = "Reading controls restored. Your saved setups are still available.";
@@ -8228,7 +8431,7 @@ The current scan found no character card referencing it. This cannot be undone.`
     clearToolbarVisibility();
     document.querySelectorAll(`[${SCROLL_LATEST_WRAPPER_ATTR}]`).forEach((wrapper) => wrapper.remove());
     document.querySelectorAll(`[${SCROLL_LATEST_BUTTON_ATTR}]`).forEach((button) => button.remove());
-    document.querySelectorAll(`[${SCROLL_BOTTOM_WRAPPER_ATTR}], ` + `[${SCROLL_BOTTOM_BUTTON_ATTR}]`).forEach((element) => element.remove());
+    document.querySelectorAll(`[${SCROLL_BOTTOM_WRAPPER_ATTR}], ` + `[${SCROLL_BOTTOM_BUTTON_ATTR}], ` + "[data-lumibionic-jump-float]").forEach((element) => element.remove());
     document.querySelectorAll(`[${AUTO_REGENERATE_WRAPPER_ATTR}], ` + `[${AUTO_REGENERATE_BUTTON_ATTR}]`).forEach((element) => element.remove());
     document.querySelectorAll(".lumibionic-bubble-scope").forEach((el) => {
       el.classList.remove("lumibionic-bubble-scope");
