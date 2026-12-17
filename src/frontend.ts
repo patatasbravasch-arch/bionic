@@ -198,6 +198,8 @@ export function setup(ctx) {
     toolbarSpacing: 4,
     toolbarHidden: { ...DEFAULT_TOOLBAR_HIDDEN },
     jumpPlacement: { ...DEFAULT_JUMP_PLACEMENT },
+    jumpFloatGrouped: false,
+    jumpFloatOffset: { x: 0, y: 0 },
   }
 
   const FONT_OPTIONS = [
@@ -509,6 +511,13 @@ export function setup(ctx) {
               : DEFAULT_JUMP_PLACEMENT[key],
           ])
         ),
+
+        jumpFloatGrouped: saved.jumpFloatGrouped === true,
+
+        jumpFloatOffset: {
+          x: clamp(saved.jumpFloatOffset?.x, -4000, 4000, 0),
+          y: clamp(saved.jumpFloatOffset?.y, -4000, 4000, 0),
+        },
       }
     } catch {
       return { ...DEFAULTS }
@@ -811,13 +820,33 @@ export function setup(ctx) {
     /* Jump buttons the user set to "Floating, above the chat bar". */
     [data-lumibionic-jump-float] {
       position: absolute;
-      right: 12px;
-      bottom: calc(var(--lcs-input-safe-zone, 100px) + 8px);
+      right: calc(12px + var(--lumibionic-float-x, 0px));
+      bottom: calc(var(--lcs-input-safe-zone, 100px) + 8px + var(--lumibionic-float-y, 0px));
       z-index: 32;
       display: flex;
       flex-direction: column;
       gap: 6px;
       pointer-events: none;
+    }
+
+    [data-lumibionic-jump-float] > * {
+      touch-action: none;
+    }
+
+    [data-lumibionic-jump-float][data-dragging="true"] .lumibionic-jump-float-btn {
+      cursor: grabbing;
+      opacity: 1;
+    }
+
+    /* Grouped: only the folder button shows until it is opened. */
+    [data-lumibionic-jump-float][data-grouped="true"]:not([data-open="true"])
+    .lumibionic-jump-float-btn:not([data-lumibionic-jump-folder]) {
+      display: none !important;
+    }
+
+    [data-lumibionic-jump-float][data-open="true"] [data-lumibionic-jump-folder] {
+      opacity: 1;
+      outline: 2px solid color-mix(in srgb, var(--lumiverse-primary-deep-contrast, #fff) 35%, transparent);
     }
 
     [data-lumibionic-jump-float] .lumibionic-jump-float-btn {
@@ -2366,12 +2395,162 @@ export function setup(ctx) {
     return container
   }
 
+  const JUMP_FOLDER_ATTR = 'data-lumibionic-jump-folder'
+
+  function applyJumpFloatOffset(container) {
+    const x = `${Math.round(settings.jumpFloatOffset?.x || 0)}px`
+    const y = `${Math.round(settings.jumpFloatOffset?.y || 0)}px`
+    if (container.style.getPropertyValue('--lumibionic-float-x') !== x) {
+      container.style.setProperty('--lumibionic-float-x', x)
+    }
+    if (container.style.getPropertyValue('--lumibionic-float-y') !== y) {
+      container.style.setProperty('--lumibionic-float-y', y)
+    }
+  }
+
+  /*
+    Drag anywhere on the floating column to move it. A press that moves
+    less than a few pixels stays a normal click. The position is saved
+    as an offset from the default corner.
+  */
+  function installJumpFloatDrag(container) {
+    if (container.__lumibionicDrag) return
+    container.__lumibionicDrag = true
+
+    let start = null
+    let suppressClick = false
+
+    container.addEventListener('pointerdown', event => {
+      if (event.button !== 0) return
+      start = {
+        id: event.pointerId,
+        x: event.clientX,
+        y: event.clientY,
+        offset: { ...settings.jumpFloatOffset },
+        moved: false,
+      }
+    })
+
+    container.addEventListener('pointermove', event => {
+      if (!start || event.pointerId !== start.id) return
+      const dx = event.clientX - start.x
+      const dy = event.clientY - start.y
+
+      if (!start.moved) {
+        if (Math.hypot(dx, dy) < 6) return
+        start.moved = true
+        container.setAttribute('data-dragging', 'true')
+        try { container.setPointerCapture(event.pointerId) } catch {}
+      }
+
+      const host = container.parentElement
+      const maxX = Math.max(0, (host?.clientWidth || 0) - container.offsetWidth - 24)
+      const maxY = Math.max(0, (host?.clientHeight || 0) - container.offsetHeight - 160)
+
+      settings = {
+        ...settings,
+        jumpFloatOffset: {
+          // Moving right shrinks the distance from the right edge.
+          x: Math.min(maxX, Math.max(-8, start.offset.x - dx)),
+          y: Math.min(maxY, Math.max(-8, start.offset.y - dy)),
+        },
+      }
+      applyJumpFloatOffset(container)
+      event.preventDefault()
+    })
+
+    const finish = event => {
+      if (!start || event.pointerId !== start.id) return
+      if (start.moved) {
+        suppressClick = true
+        container.removeAttribute('data-dragging')
+        saveSettings()
+      }
+      start = null
+    }
+
+    container.addEventListener('pointerup', finish)
+    container.addEventListener('pointercancel', finish)
+
+    // A drag must not also press the button under the pointer.
+    container.addEventListener('click', event => {
+      if (!suppressClick) return
+      suppressClick = false
+      event.preventDefault()
+      event.stopPropagation()
+    }, true)
+  }
+
+  function syncJumpFolder(container) {
+    const grouped = Boolean(settings.jumpFloatGrouped)
+    let folder = container.querySelector(`:scope > [${JUMP_FOLDER_ATTR}]`)
+
+    if (grouped !== (container.getAttribute('data-grouped') === 'true')) {
+      container.setAttribute('data-grouped', String(grouped))
+    }
+
+    if (!grouped) {
+      folder?.remove()
+      if (container.hasAttribute('data-open')) {
+        container.removeAttribute('data-open')
+      }
+      return null
+    }
+
+    if (!folder) {
+      folder = document.createElement('button')
+      folder.type = 'button'
+      folder.className = 'lumibionic-jump-float-btn'
+      folder.setAttribute(JUMP_FOLDER_ATTR, 'true')
+      folder.setAttribute('title', 'Jump buttons')
+      folder.setAttribute('aria-label', 'Jump buttons')
+      folder.setAttribute('aria-expanded', 'false')
+      folder.innerHTML = `
+        <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"
+          viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+          aria-hidden="true" focusable="false">
+          <path d="m7 15 5 5 5-5"></path>
+          <path d="m7 9 5-5 5 5"></path>
+        </svg>
+      `
+      folder.addEventListener('click', () => {
+        const open = container.getAttribute('data-open') !== 'true'
+        container.setAttribute('data-open', String(open))
+        folder.setAttribute('aria-expanded', String(open))
+      })
+      container.appendChild(folder)
+
+      // Close the folder once one of its buttons is used.
+      container.addEventListener('click', event => {
+        const target = event.target
+        if (
+          target instanceof Element &&
+          !target.closest(`[${JUMP_FOLDER_ATTR}]`) &&
+          target.closest('.lumibionic-jump-float-btn')
+        ) {
+          container.removeAttribute('data-open')
+          folder.setAttribute('aria-expanded', 'false')
+        }
+      })
+    }
+
+    return folder
+  }
+
   function placeJumpButtons() {
     const toolbar = getNativeComposerActionBar()
     const sendSlot = getComposerSendSlot()
     const anyFloating =
       JUMP_BUTTON_KEYS.some(key => jumpPlacementFor(key) === 'floating')
     const floatContainer = getJumpFloatContainer(anyFloating)
+    let floatFolder = null
+
+    if (floatContainer) {
+      applyJumpFloatOffset(floatContainer)
+      installJumpFloatDrag(floatContainer)
+      floatFolder = syncJumpFolder(floatContainer)
+    }
 
     const wrappers = {
       latestMessageTop:
@@ -2395,7 +2574,8 @@ export function setup(ctx) {
       if (placement === 'floating') {
         if (!floatContainer) continue
         parent = floatContainer
-        anchor = null
+        // The folder button stays last, under the buttons it opens.
+        anchor = floatFolder
       } else if (placement === 'send') {
         if (!sendSlot) continue
         parent = sendSlot.row
@@ -2438,7 +2618,7 @@ export function setup(ctx) {
       }
     }
 
-    if (floatContainer && !anyFloating && !floatContainer.firstChild) {
+    if (floatContainer && !anyFloating) {
       floatContainer.remove()
     }
   }
@@ -3785,6 +3965,19 @@ export function setup(ctx) {
           </div>
         </div>
 
+        <label class="lumibionic-check">
+          <input id="lb-float-grouped" type="checkbox">
+          <span>Fold floating buttons into one button</span>
+        </label>
+
+        <div class="lumibionic-toolbar-actions lumibionic-single-action">
+          <button type="button" id="lb-float-reset">Move floating buttons back to the corner</button>
+        </div>
+
+        <div class="lumibionic-muted">
+          Drag the floating buttons to move them. Their spot is saved.
+        </div>
+
         <div class="lumibionic-toolbar-actions">
           <button type="button" id="lb-toolbar-hide-all">Hide all</button>
           <button type="button" id="lb-toolbar-show-all">Show all</button>
@@ -3969,6 +4162,22 @@ export function setup(ctx) {
     latestMessageTop: $('#lb-place-latest'),
     scrollBottom: $('#lb-place-bottom'),
   }
+
+  const floatGrouped = $('#lb-float-grouped')
+  const floatReset = $('#lb-float-reset')
+
+  floatGrouped?.addEventListener('change', () => {
+    settings = { ...settings, jumpFloatGrouped: floatGrouped.checked }
+    saveSettings()
+    syncControls()
+    applyToolbarVisibility()
+  })
+
+  floatReset?.addEventListener('click', () => {
+    settings = { ...settings, jumpFloatOffset: { x: 0, y: 0 } }
+    saveSettings()
+    applyToolbarVisibility()
+  })
 
   for (const [key, select] of Object.entries(jumpPlacementSelects)) {
     if (!select) continue
@@ -4360,6 +4569,8 @@ export function setup(ctx) {
     for (const [key, select] of Object.entries(jumpPlacementSelects)) {
       if (select) select.value = jumpPlacementFor(key)
     }
+
+    if (floatGrouped) floatGrouped.checked = Boolean(settings.jumpFloatGrouped)
 
     paragraphSpacing.value = String(settings.paragraphSpacing)
     paragraphSpacingValue.textContent = formatEm(settings.paragraphSpacing, 1)
@@ -5270,6 +5481,8 @@ export function setup(ctx) {
         savedPresets: settings.savedPresets,
         toolbarHidden: { ...DEFAULT_TOOLBAR_HIDDEN },
         jumpPlacement: { ...settings.jumpPlacement },
+        jumpFloatGrouped: settings.jumpFloatGrouped,
+        jumpFloatOffset: { ...settings.jumpFloatOffset },
       }
 
       presetName.value = ''
