@@ -5758,6 +5758,7 @@ function setup(ctx) {
     {
       selector: "[data-lumibionic-jump-float] .lumibionic-jump-float-btn",
       key: "jumpFloatOffset",
+      box: (element) => element.closest("[data-lumibionic-jump-float]") || element,
       apply: () => {
         const container = document.querySelector("[data-lumibionic-jump-float]");
         if (container)
@@ -5767,6 +5768,7 @@ function setup(ctx) {
     {
       selector: '[data-component="ScrollToBottom"]',
       key: "nativeArrowOffset",
+      box: (element) => element,
       apply: () => applyNativeArrowOffset()
     }
   ];
@@ -5795,9 +5797,11 @@ function setup(ctx) {
         const element = event.target.closest(item.selector);
         if (!element)
           continue;
+        const rect = item.box(element).getBoundingClientRect();
         dragState = {
           item,
           element,
+          rect,
           id: event.pointerId,
           x: event.clientX,
           y: event.clientY,
@@ -5821,13 +5825,15 @@ function setup(ctx) {
           dragState.element.setPointerCapture(event.pointerId);
         } catch {}
       }
-      const maxX = Math.max(0, window.innerWidth - 80);
-      const maxY = Math.max(0, window.innerHeight - 200);
+      const { rect, offset } = dragState;
+      const margin = 4;
+      const clampedDx = Math.min(window.innerWidth - margin - rect.right, Math.max(margin - rect.left, dx));
+      const clampedDy = Math.min(window.innerHeight - margin - rect.bottom, Math.max(margin - rect.top, dy));
       settings = {
         ...settings,
         [dragState.item.key]: {
-          x: Math.min(maxX, Math.max(-8, dragState.offset.x - dx)),
-          y: Math.min(maxY, Math.max(-8, dragState.offset.y - dy))
+          x: offset.x - clampedDx,
+          y: offset.y - clampedDy
         }
       };
       dragState.item.apply();
