@@ -201,7 +201,26 @@ export function setup(ctx) {
     jumpFloatGrouped: false,
     jumpFloatOffset: { x: 0, y: 0 },
     nativeArrowOffset: { x: 0, y: 0 },
+
+    // Look of the floating buttons (ours, and Lumiverse's arrow if chosen).
+    floatSize: 36,
+    floatOpacity: 90,
+    floatShape: 'round',
+    floatShowWhen: 'always',
+    floatStyleNative: true,
+    hideNativeWhenOursFloats: true,
   }
+
+  const FLOAT_SHAPE_OPTIONS = [
+    ['round', 'Round'],
+    ['rounded', 'Rounded square'],
+    ['square', 'Square'],
+  ]
+
+  const FLOAT_SHOW_OPTIONS = [
+    ['always', 'Always'],
+    ['scrolledUp', 'Only when scrolled up'],
+  ]
 
   const FONT_OPTIONS = [
     ['inherit', 'Lumiverse default'],
@@ -524,6 +543,17 @@ export function setup(ctx) {
           x: clamp(saved.nativeArrowOffset?.x, -4000, 4000, 0),
           y: clamp(saved.nativeArrowOffset?.y, -4000, 4000, 0),
         },
+
+        floatSize: Math.round(clamp(saved.floatSize, 24, 64, DEFAULTS.floatSize)),
+        floatOpacity: Math.round(clamp(saved.floatOpacity, 30, 100, DEFAULTS.floatOpacity)),
+        floatShape: FLOAT_SHAPE_OPTIONS.some(([v]) => v === saved.floatShape)
+          ? saved.floatShape : DEFAULTS.floatShape,
+        floatShowWhen: FLOAT_SHOW_OPTIONS.some(([v]) => v === saved.floatShowWhen)
+          ? saved.floatShowWhen : DEFAULTS.floatShowWhen,
+        floatStyleNative: typeof saved.floatStyleNative === 'boolean'
+          ? saved.floatStyleNative : DEFAULTS.floatStyleNative,
+        hideNativeWhenOursFloats: typeof saved.hideNativeWhenOursFloats === 'boolean'
+          ? saved.hideNativeWhenOursFloats : DEFAULTS.hideNativeWhenOursFloats,
       }
     } catch {
       return { ...DEFAULTS }
@@ -854,10 +884,10 @@ export function setup(ctx) {
 
     [data-lumibionic-jump-float] .lumibionic-jump-float-btn {
       pointer-events: auto;
-      width: 32px;
-      height: 32px;
+      width: var(--lumibionic-float-size, 36px);
+      height: var(--lumibionic-float-size, 36px);
       padding: 0;
-      border-radius: 50%;
+      border-radius: var(--lumibionic-float-radius, 50%);
       display: flex;
       align-items: center;
       justify-content: center;
@@ -866,7 +896,7 @@ export function setup(ctx) {
       color: var(--lumiverse-primary-deep-contrast, #fff);
       box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
       cursor: pointer;
-      opacity: 0.85;
+      opacity: var(--lumibionic-float-opacity, 0.9);
     }
 
     [data-lumibionic-jump-float] .lumibionic-jump-float-btn:hover {
@@ -874,8 +904,40 @@ export function setup(ctx) {
     }
 
     [data-lumibionic-jump-float] .lumibionic-jump-float-btn svg {
-      width: 16px;
-      height: 16px;
+      width: calc(var(--lumibionic-float-size, 36px) * 0.47);
+      height: calc(var(--lumibionic-float-size, 36px) * 0.47);
+    }
+
+    /* "Only when scrolled up": hide floating buttons at the latest message. */
+    html.lb-float-hide-at-bottom[data-lumibionic-at-bottom] [data-lumibionic-jump-float] {
+      display: none !important;
+    }
+
+    /* Same look for Lumiverse's own arrow, when chosen. */
+    html.lb-float-style-native [data-component="ScrollToBottom"] {
+      width: var(--lumibionic-float-size, 36px) !important;
+      min-width: var(--lumibionic-float-size, 36px) !important;
+      max-width: var(--lumibionic-float-size, 36px) !important;
+      height: var(--lumibionic-float-size, 36px) !important;
+      min-height: var(--lumibionic-float-size, 36px) !important;
+      max-height: var(--lumibionic-float-size, 36px) !important;
+      flex-basis: var(--lumibionic-float-size, 36px) !important;
+      border-radius: var(--lumibionic-float-radius, 50%) !important;
+      opacity: var(--lumibionic-float-opacity, 0.9);
+    }
+
+    html.lb-float-style-native [data-component="ScrollToBottom"]:hover {
+      opacity: 1;
+    }
+
+    html.lb-float-style-native [data-component="ScrollToBottom"] svg {
+      width: calc(var(--lumibionic-float-size, 36px) * 0.47);
+      height: calc(var(--lumibionic-float-size, 36px) * 0.47);
+    }
+
+    /* One arrow only: hide Lumiverse's when our Scroll to bottom floats. */
+    html.lb-native-arrow-replaced [data-component="ScrollToBottom"] {
+      display: none !important;
     }
 
     /* Lumiverse's own round arrow, moved by dragging. */
@@ -2627,9 +2689,55 @@ export function setup(ctx) {
     return folder
   }
 
+  const FLOAT_RADIUS = { round: '50%', rounded: '28%', square: '6px' }
+  const watchedScrollLists = new WeakSet()
+
+  function syncAtBottom(list) {
+    const root = document.documentElement
+    const atBottom =
+      list.scrollHeight - list.scrollTop - list.clientHeight < 300
+    if (atBottom !== root.hasAttribute('data-lumibionic-at-bottom')) {
+      root.toggleAttribute('data-lumibionic-at-bottom', atBottom)
+    }
+  }
+
+  function applyFloatLook() {
+    const root = document.documentElement
+    const setVar = (name, value) => {
+      if (root.style.getPropertyValue(name) !== value) {
+        root.style.setProperty(name, value)
+      }
+    }
+    setVar('--lumibionic-float-size', `${settings.floatSize}px`)
+    setVar('--lumibionic-float-opacity', String(settings.floatOpacity / 100))
+    setVar('--lumibionic-float-radius', FLOAT_RADIUS[settings.floatShape] || '50%')
+
+    const toggle = (name, on) => {
+      if (root.classList.contains(name) !== on) root.classList.toggle(name, on)
+    }
+    toggle('lb-float-style-native', Boolean(settings.floatStyleNative))
+    toggle('lb-float-hide-at-bottom', settings.floatShowWhen === 'scrolledUp')
+    toggle(
+      'lb-native-arrow-replaced',
+      Boolean(settings.hideNativeWhenOursFloats) &&
+        jumpPlacementFor('scrollBottom') === 'floating' &&
+        !settings.toolbarHidden?.scrollBottom
+    )
+
+    const list = document.querySelector('[data-chat-scroll="true"]')
+    if (list) {
+      if (!watchedScrollLists.has(list)) {
+        watchedScrollLists.add(list)
+        list.addEventListener('scroll', () => syncAtBottom(list), { passive: true })
+      }
+      syncAtBottom(list)
+    }
+  }
+
   function placeJumpButtons() {
     installDragToMove()
     applyNativeArrowOffset()
+    applyFloatLook()
 
     const toolbar = getNativeComposerActionBar()
     const sendSlot = getComposerSendSlot()
@@ -4065,6 +4173,46 @@ export function setup(ctx) {
           <button type="button" id="lb-float-reset">Move floating buttons back to their corner</button>
         </div>
 
+        <div class="lumibionic-section-title">
+          Floating buttons look
+        </div>
+
+        <label class="lumibionic-check">
+          <input id="lb-float-replace-native" type="checkbox">
+          <span>Use only my Scroll to bottom when it floats (hide Lumiverse's arrow)</span>
+        </label>
+
+        <div class="lumibionic-control">
+          <div class="lumibionic-row">
+            <label for="lb-float-size">Size</label>
+            <span class="lumibionic-value" id="lb-float-size-value"></span>
+          </div>
+          <input id="lb-float-size" type="range" min="24" max="64" step="2">
+        </div>
+
+        <div class="lumibionic-control">
+          <div class="lumibionic-row">
+            <label for="lb-float-opacity">Opacity</label>
+            <span class="lumibionic-value" id="lb-float-opacity-value"></span>
+          </div>
+          <input id="lb-float-opacity" type="range" min="30" max="100" step="5">
+        </div>
+
+        <div class="lumibionic-control">
+          <label for="lb-float-shape">Shape</label>
+          <select id="lb-float-shape"></select>
+        </div>
+
+        <div class="lumibionic-control">
+          <label for="lb-float-show">Show floating buttons</label>
+          <select id="lb-float-show"></select>
+        </div>
+
+        <label class="lumibionic-check">
+          <input id="lb-float-style-native" type="checkbox">
+          <span>Give Lumiverse's own arrow the same look</span>
+        </label>
+
         <div class="lumibionic-muted">
           Drag any floating button to move it, including Lumiverse's own
           round ↓ arrow (it only appears once you scroll up). Spots are saved.
@@ -4264,6 +4412,49 @@ export function setup(ctx) {
     syncControls()
     applyToolbarVisibility()
   })
+
+  const floatLookControls = {
+    replaceNative: $('#lb-float-replace-native'),
+    size: $('#lb-float-size'),
+    sizeValue: $('#lb-float-size-value'),
+    opacity: $('#lb-float-opacity'),
+    opacityValue: $('#lb-float-opacity-value'),
+    shape: $('#lb-float-shape'),
+    show: $('#lb-float-show'),
+    styleNative: $('#lb-float-style-native'),
+  }
+
+  for (const [select, options] of [
+    [floatLookControls.shape, FLOAT_SHAPE_OPTIONS],
+    [floatLookControls.show, FLOAT_SHOW_OPTIONS],
+  ]) {
+    for (const [value, label] of options) {
+      const option = document.createElement('option')
+      option.value = value
+      option.textContent = label
+      select?.appendChild(option)
+    }
+  }
+
+  function updateFloatLook(patch) {
+    settings = { ...settings, ...patch }
+    saveSettings()
+    syncControls()
+    applyToolbarVisibility()
+  }
+
+  floatLookControls.replaceNative?.addEventListener('change', () =>
+    updateFloatLook({ hideNativeWhenOursFloats: floatLookControls.replaceNative.checked }))
+  floatLookControls.size?.addEventListener('input', () =>
+    updateFloatLook({ floatSize: Number(floatLookControls.size.value) }))
+  floatLookControls.opacity?.addEventListener('input', () =>
+    updateFloatLook({ floatOpacity: Number(floatLookControls.opacity.value) }))
+  floatLookControls.shape?.addEventListener('change', () =>
+    updateFloatLook({ floatShape: floatLookControls.shape.value }))
+  floatLookControls.show?.addEventListener('change', () =>
+    updateFloatLook({ floatShowWhen: floatLookControls.show.value }))
+  floatLookControls.styleNative?.addEventListener('change', () =>
+    updateFloatLook({ floatStyleNative: floatLookControls.styleNative.checked }))
 
   floatReset?.addEventListener('click', () => {
     settings = {
@@ -4667,6 +4858,18 @@ export function setup(ctx) {
     }
 
     if (floatGrouped) floatGrouped.checked = Boolean(settings.jumpFloatGrouped)
+
+    {
+      const c = floatLookControls
+      if (c.replaceNative) c.replaceNative.checked = Boolean(settings.hideNativeWhenOursFloats)
+      if (c.size) c.size.value = String(settings.floatSize)
+      if (c.sizeValue) c.sizeValue.textContent = `${settings.floatSize}px`
+      if (c.opacity) c.opacity.value = String(settings.floatOpacity)
+      if (c.opacityValue) c.opacityValue.textContent = `${settings.floatOpacity}%`
+      if (c.shape) c.shape.value = settings.floatShape
+      if (c.show) c.show.value = settings.floatShowWhen
+      if (c.styleNative) c.styleNative.checked = Boolean(settings.floatStyleNative)
+    }
 
     paragraphSpacing.value = String(settings.paragraphSpacing)
     paragraphSpacingValue.textContent = formatEm(settings.paragraphSpacing, 1)
@@ -5580,6 +5783,12 @@ export function setup(ctx) {
         jumpFloatGrouped: settings.jumpFloatGrouped,
         jumpFloatOffset: { ...settings.jumpFloatOffset },
         nativeArrowOffset: { ...settings.nativeArrowOffset },
+        floatSize: settings.floatSize,
+        floatOpacity: settings.floatOpacity,
+        floatShape: settings.floatShape,
+        floatShowWhen: settings.floatShowWhen,
+        floatStyleNative: settings.floatStyleNative,
+        hideNativeWhenOursFloats: settings.hideNativeWhenOursFloats,
       }
 
       presetName.value = ''
@@ -6948,9 +7157,19 @@ export function setup(ctx) {
       '--lumibionic-preview-hyphens',
       '--lumibionic-arrow-x',
       '--lumibionic-arrow-y',
+      '--lumibionic-float-size',
+      '--lumibionic-float-opacity',
+      '--lumibionic-float-radius',
     ]) {
       root.style.removeProperty(property)
     }
+
+    root.classList.remove(
+      'lb-float-style-native',
+      'lb-float-hide-at-bottom',
+      'lb-native-arrow-replaced'
+    )
+    root.removeAttribute('data-lumibionic-at-bottom')
 
     dragCleanup?.()
 
