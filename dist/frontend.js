@@ -4635,8 +4635,16 @@ function setup(ctx) {
       pointer-events: none;
     }
 
-    [data-lumibionic-jump-float] > * {
+    /*
+      The buttons sit inside display:contents wrappers, which cannot hold
+      touch-action. Put it on the buttons themselves, or a phone treats
+      the drag as a page scroll and cancels it after the first move.
+    */
+    [data-lumibionic-jump-float] .lumibionic-jump-float-btn {
       touch-action: none;
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-touch-callout: none;
     }
 
 
